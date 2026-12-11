@@ -1482,13 +1482,21 @@ class SkolengoClient:
                     continue
                 self._evaluation_detail_logged = True
                 path = f"/evaluations/{evaluation['id']}"
+                attrs = "title,topic,dateTime,coefficient,min,max,average,scale"
+                flt = {"filter[student.id]": student_id}
                 for label, params in (
-                    ("app fields", {
-                        "filter[student.id]": student_id,
-                        "include": "evaluationService,evaluationService.subject,subSubject,subSkills,evaluationResult",
-                        "fields[evaluation]": "title,topic,dateTime,coefficient,min,max,average,scale",
+                    ("fields only", {**flt, "fields[evaluation]": attrs}),
+                    ("fields + service", {
+                        **flt,
+                        "include": "evaluationService",
+                        "fields[evaluation]": attrs + ",evaluationService",
                     }),
-                    ("student filter only", {"filter[student.id]": student_id}),
+                    ("fields + results", {
+                        **flt,
+                        "include": "evaluationResult,subSkills",
+                        "fields[evaluation]": attrs + ",evaluationResult,subSkills",
+                    }),
+                    ("student filter only", flt),
                 ):
                     try:
                         doc = self._request("GET", path, params=params)
