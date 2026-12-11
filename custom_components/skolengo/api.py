@@ -1462,10 +1462,12 @@ class SkolengoClient:
         items = jsonapi_deserialize(doc) or []
         _LOGGER.debug("Raw evaluation-services payload: %s", items)
         if _LOGGER.isEnabledFor(logging.DEBUG):
-            self._debug_evaluation_detail(items)
+            self._debug_evaluation_detail(items, student_id)
         return items
 
-    def _debug_evaluation_detail(self, evaluation_services: list[dict[str, Any]]) -> None:
+    def _debug_evaluation_detail(
+        self, evaluation_services: list[dict[str, Any]], student_id: str
+    ) -> None:
         """Diagnostic (issue #21): log the raw detail of one untitled evaluation.
 
         Some schools return `title`/`topic` empty in the list endpoint while
@@ -1482,10 +1484,11 @@ class SkolengoClient:
                 path = f"/evaluations/{evaluation['id']}"
                 for label, params in (
                     ("app fields", {
+                        "filter[student.id]": student_id,
                         "include": "evaluationService,evaluationService.subject,subSubject,subSkills,evaluationResult",
                         "fields[evaluation]": "title,topic,dateTime,coefficient,min,max,average,scale",
                     }),
-                    ("no params", None),
+                    ("student filter only", {"filter[student.id]": student_id}),
                 ):
                     try:
                         doc = self._request("GET", path, params=params)
