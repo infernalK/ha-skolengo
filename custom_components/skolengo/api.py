@@ -1429,78 +1429,72 @@ class SkolengoClient:
                 "evaluations.evaluationResult,"
                 "evaluations.evaluationResult.subSkillsEvaluationResults,"
                 "evaluations.evaluationResult.subSkillsEvaluationResults.subSkill,"
-                "evaluations.subSkills,evaluations.subSubject"
+                "evaluations.subSkills"
             ),
             "fields[evaluationService]": "coefficient,average,studentAverage,scale,subject,teachers",
-            "fields[evaluation]": "title,topic,dateTime,coefficient,average,scale,evaluationResult,subSkills,subSubject",
+            "fields[evaluation]": "title,topic,dateTime,coefficient,average,scale,evaluationResult,subSkills",
             # Once any `fields[...]` is given, types without their own
             # entry come back without attributes -- so the marks and the
             # skill levels (which live on these) must be listed too.
             "fields[evaluationResult]": "mark,nonEvaluationReason,subSkillsEvaluationResults",
             "fields[subSkillEvaluationResult]": "level,subSkill",
             "fields[subSkill]": "shortLabel,label",
-            # Some schools leave `title`/`topic` empty and the portal shows
-            # the sub-subject (e.g. "participation 2") instead.
-            "fields[subSubject]": "label",
         }
         if period_id:
             params["filter[period.id]"] = period_id
         try:
-            try:
-                doc = self._request("GET", "/evaluation-services", params=params)
-            except SkolengoApiError as err:
-                # The sub-subject part is a guess from the app's strings; if
-                # the server rejects it, fall back to the known-good query.
-                _LOGGER.debug("Evaluations with subSubject failed, retrying without: %s", err)
-                params["include"] = params["include"].replace(",evaluations.subSubject", "")
-                params["fields[evaluation]"] = params["fields[evaluation]"].replace(",subSubject", "")
-                params.pop("fields[subSubject]")
-                doc = self._request("GET", "/evaluation-services", params=params)
+            doc = self._request("GET", "/evaluation-services", params=params)
         except SkolengoApiError as err:
             _LOGGER.debug("Evaluations endpoint failed (non-fatal): %s", err)
             return []
         items = jsonapi_deserialize(doc) or []
         _LOGGER.debug("Raw evaluation-services payload: %s", items)
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            self._debug_evaluation_detail(items, student_id)
+        self._fill_evaluation_titles(items, student_id)
         return items
 
-    def _debug_evaluation_detail(
+    def _fill_evaluation_titles(
         self, evaluation_services: list[dict[str, Any]], student_id: str
     ) -> None:
-        """Diagnostic (issue #21): log the raw detail of one untitled evaluation.
+        """Fill in `title`/`topic` that the list endpoint leaves empty.
 
-        Some schools return `title`/`topic` empty in the list endpoint while
-        the portal shows a title. Fetch `/evaluations/<id>` once per session
-        (debug logging only) to see whether the detail carries it.
+        On some schools `/evaluation-services` returns `title`/`topic` as null
+        even though the portal shows them (issue #21). The per-evaluation
+        endpoint does return them, but only when `evaluationResult` is
+        included. Results are cached per evaluation id (also when empty) so
+        only new evaluations cost an extra request.
         """
-        if getattr(self, "_evaluation_detail_logged", False):
-            return
+        cache: dict[str, tuple[Any, Any]] = self.__dict__.setdefault("_evaluation_titles", {})
+        budget = 100
         for service in evaluation_services:
             for evaluation in service.get("evaluations") or []:
-                if evaluation.get("title") or evaluation.get("topic") or not evaluation.get("id"):
+                eval_id = evaluation.get("id")
+                if not eval_id or evaluation.get("title") or evaluation.get("topic"):
                     continue
-                self._evaluation_detail_logged = True
-                path = f"/evaluations/{evaluation['id']}"
-                attrs = "title,topic,dateTime,coefficient,min,max,average,scale"
-                flt = {"filter[student.id]": student_id}
-                for label, params in (
-                    ("fields only", {**flt, "fields[evaluation]": attrs}),
-                    ("fields + service", {
-                        **flt,
-                        "include": "evaluationService",
-                        "fields[evaluation]": attrs + ",evaluationService",
-                    }),
-                    ("fields + results", {
-                        **flt,
-                        "include": "evaluationResult,subSkills",
-                        "fields[evaluation]": attrs + ",evaluationResult,subSkills",
-                    }),
-                    ("student filter only", flt),
-                ):
-                    try:
-                        doc = self._request("GET", path, params=params)
-                        _LOGGER.debug("Raw evaluation detail (%s) for %s: %s", label, path, doc)
-                    except SkolengoApiError as err:
-                        _LOGGER.debug("Evaluation detail (%s) for %s failed: %s", label, path, err)
-                return
+                if eval_id not in cache:
+                    if budget <= 0:
+                        continue
+                    budget -= 1
+                    cache[eval_id] = self._fetch_evaluation_title(eval_id, student_id)
+                title, topic = cache[eval_id]
+                evaluation["title"] = title
+                evaluation["topic"] = topic
+
+    def _fetch_evaluation_title(self, evaluation_id: str, student_id: str) -> tuple[Any, Any]:
+        attrs = "title,topic"
+        try:
+            doc = self._request(
+                "GET",
+                f"/evaluations/{evaluation_id}",
+                params={
+                    "filter[student.id]": student_id,
+                    "include": "evaluationResult,subSkills",
+                    "fields[evaluation]": f"{attrs},evaluationResult,subSkills",
+                    "fields[evaluationResult]": "mark",
+                },
+            )
+        except SkolengoApiError as err:
+            _LOGGER.debug("Evaluation detail %s failed (non-fatal): %s", evaluation_id, err)
+            return (None, None)
+        data = (doc or {}).get("data") or {}
+        attributes = data.get("attributes") or {}
+        return (attributes.get("title"), attributes.get("topic"))

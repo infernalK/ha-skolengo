@@ -229,16 +229,34 @@ def test_format_grade_message_numeric_and_skills():
     )
 
 
-def test_title_falls_back_to_sub_subject_label():
-    items = flatten_evaluations(
-        [
-            {
-                "subject": {"label": "Anglais"},
-                "evaluations": [
-                    {"id": "1", "title": None, "topic": None, "subSubject": {"label": "participation 2"}},
-                    {"id": "2", "title": "DS", "subSubject": {"label": "x"}},
-                ],
-            }
-        ]
-    )
-    assert [i["title"] for i in items] == ["participation 2", "DS"]
+def test_fill_evaluation_titles_uses_detail_endpoint_and_caches():
+    from custom_components.skolengo.api import SkolengoApiError, SkolengoClient
+
+    calls = []
+
+    def fake_request(self, method, path, params=None):
+        calls.append(path)
+        if path.endswith("/2"):
+            raise SkolengoApiError("boom")
+        return {"data": {"id": "1", "attributes": {"title": "Dev 3", "topic": "attitude"}}}
+
+    client = object.__new__(SkolengoClient)
+    client._request = fake_request.__get__(client)
+    services = [
+        {
+            "evaluations": [
+                {"id": "1", "title": None, "topic": None},
+                {"id": "2", "title": None, "topic": None},
+                {"id": "3", "title": "Déjà là", "topic": None},
+            ]
+        }
+    ]
+    client._fill_evaluation_titles(services, "stu")
+    client._fill_evaluation_titles(services, "stu")
+
+    evals = services[0]["evaluations"]
+    assert evals[0]["title"] == "Dev 3" and evals[0]["topic"] == "attitude"
+    assert evals[1]["title"] is None
+    assert evals[2]["title"] == "Déjà là"
+    # Each untitled evaluation is fetched once, even across two refreshes.
+    assert calls == ["/evaluations/1", "/evaluations/2"]
