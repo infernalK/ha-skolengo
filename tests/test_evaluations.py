@@ -260,3 +260,17 @@ def test_fill_evaluation_titles_uses_detail_endpoint_and_caches():
     assert evals[2]["title"] == "Déjà là"
     # Each untitled evaluation is fetched once, even across two refreshes.
     assert calls == ["/evaluations/1", "/evaluations/2"]
+
+
+def test_title_prefers_topic_and_keeps_code():
+    service = _evaluation_service(
+        evaluations=[
+            {"id": "1", "title": "Dev. 18/11/26~3E3", "topic": "participation 2"},
+            {"id": "2", "title": "Contrôle", "topic": None},
+        ]
+    )
+
+    items = flatten_evaluations([service])
+
+    assert (items[0]["title"], items[0]["code"]) == ("participation 2", "Dev. 18/11/26~3E3")
+    assert (items[1]["title"], items[1]["code"]) == ("Contrôle", None)
