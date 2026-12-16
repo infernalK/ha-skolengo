@@ -83,7 +83,11 @@ def flatten_evaluations(evaluation_services: list[dict]) -> list[dict]:
                     "id": evaluation.get("id"),
                     "subject": subject.get("label"),
                     "subject_color": normalize_color(subject.get("color")),
-                    "title": evaluation.get("title") or evaluation.get("topic"),
+                    # `topic` is the name the portal and the app display
+                    # (e.g. "participation 2"); `title` is the assignment
+                    # code (e.g. "Dev. 18/11/26~3E3"), kept as `code`.
+                    "title": evaluation.get("topic") or evaluation.get("title"),
+                    "code": evaluation.get("title") if evaluation.get("topic") else None,
                     "date": evaluation.get("dateTime"),
                     "mark": mark,
                     "scale": evaluation.get("scale"),
